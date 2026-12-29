@@ -62,6 +62,7 @@ git branch -u origin/main
 | `skills/claude-create-rules` | rule や hook を自分で作るときの手引き |
 | `skills/claude-create-skills` | skill（Claude に覚えさせる手順書）を自分で作るときの手引き |
 | `skills/chrome` | Claude in Chrome でブラウザを操作するときの手順 |
+| `skills/dev-repo-setup` | プロジェクトのリポジトリに、そのリポジトリだけの設定（CLAUDE.md・rule・結合試験の環境とコマンドを書く `test/README.md`・`test/flows.md`）を置く手順（`/dev-repo-setup` で呼ぶ） |
 | `skills/integration-test-run` | 検証環境で結合試験を流し、スクリーンショットを証跡に残す手順（`/integration-test-run` で呼ぶ） |
 | `workflows/verified-parallel-loop.js` | 大きな変更をタスクに分け、並列に実装・テスト・レビューして1本の PR にまとめる |
 

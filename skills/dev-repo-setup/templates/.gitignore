@@ -1,0 +1,11 @@
+# Claude Code の作業でリポジトリの中にできる、コミットしないもの
+# （スタック固有のもの（node_modules・build など）はリポジトリごとに足す）
+
+# エージェントが並列の作業で作る git の作業ツリー
+.claude/worktrees/
+
+# 個人ごとの Claude Code の設定
+.claude/settings.local.json
+
+# Playwright MCP が置く画面写し・ログ
+.playwright-mcp/

@@ -1,0 +1,310 @@
+# 決定論的 code smell 検出（助言型・非ブロッキング）
+#
+# 変更ファイルにプロジェクト pin の ruleset（.claude/hooks/code-smell/<lang>/）を適用し、
+# 検出内容を PR コメント1件（sticky: 毎 push 更新）で報告する。偽陽性・意図的な逸脱で
+# PR を止めないため、検出があってもジョブは正常終了する（解析器未導入で検証できなかった
+# 場合も同じくコメントのみ）。
+#
+# 前提: setup 時に ~/.claude/hooks/code-smell/{java,go,python,js} をプロジェクトの
+#       .claude/hooks/code-smell/ へコピー（pin）し、run-code-smell-gate.sh を
+#       .github/scripts/ 等に配置しておくこと。
+#
+# workflow 名・job id は変更しない。既存リポジトリの branch protection が
+# `Code Smell Gate` を required contexts に pin している場合、リネームすると
+# その check が永久に報告されず PR がマージ不能になる。常に緑になるため
+# required のままでも「ジョブが走った」ことの確認として無害。
+name: Code Smell Gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  pull-requests: write   # 検出結果のコメント投稿に必須
+  issues: write          # PR コメントは issue comments API 経由で投稿する
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout は使わない。filter と sparse-checkout を併用できず
+      # （action.yml に "Overrides sparse-checkout if set." と明記）、sparse-checkout だけでは
+      # blob の転送量が減らないため。画像の多い大きなリポジトリでは、
+      # pack の転送中に fetch が失敗し続け、Checkout だけで1時間かかることがある。
+      # partial clone と sparse-checkout を両立させるため手動で取得する。
+      - name: Sparse partial clone
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # pull_request の既定 checkout は merge ref（refs/pull/{n}/merge）で base 側の
+          # オブジェクトも要る。変更ファイル一覧は PR files API から取るため base は不要。
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/${REPO}.git"
+          # トークンを remote URL に埋めるとログや .git/config へ露出するため、
+          # actions/checkout と同じ extraheader 方式で渡す
+          git config --local "http.https://github.com/.extraheader" \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          # 解析対象は java/go/py/js/dart/sh/package.json のみ。PNG は blob ごと取得しない
+          # （non-cone モードは gitignore 形式。`/*` で全体を含め `!` で除外する）
+          git sparse-checkout init --no-cone
+          printf '/*\n!*.png\n' > .git/info/sparse-checkout
+          # GitHub 側の一時的な HTTP 502 で失敗することがある（巨大リポジトリの ref listing 中に
+          # 応答が打ち切られる: ある巨大なリポジトリの run で
+          # `RPC failed; HTTP 502` / `fatal: expected flush after ref listing`）。
+          # actions/checkout は内部で fetch をリトライしているため、手動実装でも retry する。
+          for i in 1 2 3; do
+            if git fetch -q --filter=blob:none --depth 1 origin "$SHA"; then
+              break
+            fi
+            if [ "$i" = "3" ]; then
+              echo "::error::git fetch が3回失敗しました"
+              exit 1
+            fi
+            echo "git fetch 失敗（${i}回目）。15秒後に再試行します"
+            sleep 15
+          done
+          git checkout -q FETCH_HEAD
+          echo "取得完了: $(git rev-parse --short HEAD) / 展開ファイル数: $(git ls-files | wc -l)"
+
+      - name: Detect changed languages
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 変更ファイル一覧は PR files API から取得する（git 差分を使わないため shallow clone で足りる）。
+          # 取得失敗時はここでジョブを落とす。git diff 方式は失敗しても空一覧になり、
+          # 「変更ファイルなし」としてゲートが素通りしていた（サイレント無効化）。
+          # 制約: PR files API は最大 3000 ファイルで打ち切られる。
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
+            --paginate --jq '.[] | select(.status != "removed") | .filename' > changed-files.txt
+          echo "変更ファイル $(wc -l < changed-files.txt) 件"
+          # NOPMD の無断追加は「追加行」だけを見る必要がある。shallow clone では git diff が
+          # 取れないため、PR files API の patch を組み立ててゲートへ渡す。
+          # 区切りに ">>>FILE " を使うのは、unified diff の本文行が必ず
+          # `+` `-` 空白 `@` `\` のいずれかで始まり、この文字列に到達できないため。
+          # `+++ b/<path>` を区切りにすると、行頭が `++ ` で始まる正当な追加行
+          # （`++ counter;` 等）が区切りとして誤認され、以降の検出が別ファイルに帰属する。
+          # patch が返らないファイル（差分が大きい・バイナリ）は ">>>OMITTED " で記録し、
+          # 「NOPMD が無い」と「NOPMD を見ていない」を区別できるようにする。
+          # ここは補助検査のための取得なので、失敗してもジョブは落とさず縮退させる
+          # （変更ファイル一覧の取得と違い、欠けてもゲート本体は動く）。
+          if ! gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
+               --paginate --jq '.[] | select(.status != "removed")
+                 | if .patch == null then ">>>OMITTED " + .filename
+                   else ">>>FILE " + .filename + "\n" + .patch end' > changed-patch.diff; then
+            echo "::warning::patch の取得に失敗しました。NOPMD 検査はスキップします"
+            : > changed-patch.diff
+          fi
+          echo "差分 $(wc -l < changed-patch.diff) 行"
+          FILES=$(cat changed-files.txt)
+          echo "has_java=$(echo "$FILES" | grep -q '\.java$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_go=$(echo "$FILES"   | grep -q '\.go$'   && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_py=$(echo "$FILES"   | grep -q '\.py$'   && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_js=$(echo "$FILES"   | grep -qE '\.(js|jsx|ts|tsx|mts|cts|mjs|cjs)$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_dart=$(echo "$FILES" | grep -q '\.dart$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_pkg=$(echo "$FILES"  | grep -qE '(^|/)package\.json$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_sh=$(echo "$FILES"   | grep -q '\.sh$'   && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java + PMD
+        if: steps.detect.outputs.has_java == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install PMD
+        if: steps.detect.outputs.has_java == 'true'
+        run: |
+          PMD_VERSION=7.25.0
+          # GitHub の release は一時的に 5xx を返すことがある。15 秒あけて 5 回まで試す
+          # （--retry-all-errors で 5xx 以外の接続エラーもやり直す）
+          curl -fsSL --retry 4 --retry-delay 15 --retry-all-errors -o pmd.zip \
+            "https://github.com/pmd/pmd/releases/download/pmd_releases%2F${PMD_VERSION}/pmd-dist-${PMD_VERSION}-bin.zip"
+          unzip -q pmd.zip
+          echo "$PWD/pmd-bin-${PMD_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Install shellcheck
+        if: steps.detect.outputs.has_sh == 'true'
+        run: |
+          # バージョンを固定する。ランナー同梱版をそのまま使うと、ランナー更新で
+          # 検出内容が変わり「コードを変えていないのに指摘が増減する」状態になる。
+          # pmd（PMD_VERSION）・golangci-lint（GOLANGCI_VERSION）と同じ方針。
+          # PATH の先頭へ入れて、同梱版より優先させる
+          SHELLCHECK_VERSION=v0.10.0
+          # 取得は PMD と同じく 15 秒あけて 5 回まで試す
+          curl -fsSL --retry 4 --retry-delay 15 --retry-all-errors -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          tar -xJf shellcheck.tar.xz
+          echo "$PWD/shellcheck-${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
+          "./shellcheck-${SHELLCHECK_VERSION}/shellcheck" --version | head -3
+
+      - name: Setup Go
+        if: steps.detect.outputs.has_go == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - name: Install golangci-lint (v2)
+        if: steps.detect.outputs.has_go == 'true'
+        run: |
+          # .golangci.smell.yml は v2 スキーマ。公式 install スクリプトで v2 を直接導入する
+          # （golangci-lint-action は lint を実行する用途で、単純インストールには使わない）。
+          GOLANGCI_VERSION=v2.12.2
+          # install スクリプトは中で GitHub の release から取得し、やり直さない。PMD と同じく
+          # 15 秒あけて 5 回まで、スクリプトごとやり直す。shell を指定しない run は pipefail が
+          # 無く、curl が失敗しても空の入力を受けた sh が 0 で終わるため、ここで付ける
+          set -o pipefail
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+                | sh -s -- -b "$HOME/.local/bin" "$GOLANGCI_VERSION"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::golangci-lint ${GOLANGCI_VERSION} を入れられませんでした"
+              exit 1
+            fi
+            echo "::warning::golangci-lint を取得できませんでした（${attempt}/5）"
+            sleep 15
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Python + ruff
+        if: steps.detect.outputs.has_py == 'true'
+        run: |
+          pipx install ruff || pip install ruff
+
+      - name: Install oxlint
+        if: steps.detect.outputs.has_js == 'true'
+        run: |
+          npm install -g oxlint
+
+      - name: Install semgrep
+        if: steps.detect.outputs.has_py == 'true' || steps.detect.outputs.has_js == 'true' || steps.detect.outputs.has_java == 'true'
+        run: |
+          pipx install semgrep || pip install semgrep
+
+      - name: Install gosec
+        if: steps.detect.outputs.has_go == 'true'
+        run: |
+          # golangci-lint 経由の gosec は G407 が上流で強制除外されており有効化できないため、
+          # 単体バイナリを別途入れる。版は再現性のため pin する。
+          # 導入に失敗してもジョブは落とさない（助言型のため）。gosec が PATH に無ければ
+          # ゲート側が「未導入のため検証できませんでした」と報告して先へ進む。
+          GOSEC_VERSION=v2.22.9
+          if go install "github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}"; then
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          else
+            echo "::warning::gosec の導入に失敗しました。Go のセキュリティ検査はスキップされます"
+          fi
+      - name: Resolve Go modules
+        if: steps.detect.outputs.has_go == 'true'
+        run: |
+          # gosec はパッケージを型検査するため、依存が解決できないと解析できない。
+          # 失敗してもジョブは落とさない（ゲート側が解析不能として報告する）。
+          if [ -f go.mod ]; then
+            go mod download || echo "::warning::go mod download に失敗しました。gosec の解析が不完全になる可能性があります"
+          fi
+
+      - name: Install npm-package-json-lint
+        if: steps.detect.outputs.has_pkg == 'true'
+        run: |
+          npm install -g npm-package-json-lint
+
+      # actions/ 以外の Action はコミット SHA で固定する（GITHUB_TOKEN を .git/config の
+      # extraheader に置いたジョブで動くため。タグは公開者が書き換えられる）
+      - name: Setup Flutter + pub get
+        if: steps.detect.outputs.has_dart == 'true'
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+      - name: Resolve Dart packages
+        if: steps.detect.outputs.has_dart == 'true'
+        run: |
+          # 依存解決しないと dart analyze が import エラーで誤検出するため pub get を先に実行
+          # pubspec.yaml はリポジトリルートではなくサブディレクトリに配置される場合があるため全て解決する
+          find . -name pubspec.yaml -not -path '*/.*' -not -path '*/build/*' | while read -r f; do
+            dir=$(dirname "$f")
+            echo "pub get: $dir"
+            (cd "$dir" && (flutter pub get || dart pub get))
+          done
+
+      - name: Run code smell gate
+        id: gate
+        run: |
+          SCRIPT=.github/scripts/run-code-smell-gate.sh
+          # checkout するのは PR の head だけなので、この CI を設置する前に切られた
+          # ブランチにはスクリプトが無い。`run:` は bash -e で走るため、存在確認を
+          # 挟まないと chmod が「No such file or directory」で即座にジョブを落とす
+          # （助言型で落とさない設計に反する）。
+          if [ ! -f "$SCRIPT" ]; then
+            echo "::notice::${SCRIPT} がこのブランチにありません。CI 設置より前に切られたブランチでは実行できないためスキップします（base を取り込むと実行されます）。"
+            echo "rc=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          chmod +x "$SCRIPT"
+          set +e
+          "$SCRIPT" --files-from changed-files.txt --patch changed-patch.diff 2>&1 | tee gate-output.txt
+          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Report findings to PR
+        # fork PR では GITHUB_TOKEN が read-only のため投稿に失敗する。
+        # 投稿失敗でジョブを落とさない（検出内容は本ジョブのログに残る）。
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RC: ${{ steps.gate.outputs.rc }}
+        run: |
+          # gate をスキップした場合は投稿しない。rc=0（検出なし）として扱うと既存コメントを
+          # 「解消されました」へ更新してしまい、検査していないことが解消と読み替わる。
+          if [ "${RC}" = "skipped" ]; then
+            echo "gate をスキップしたため投稿しません。"
+            exit 0
+          fi
+
+          MARKER='<!-- code-smell-gate -->'
+          # synchronize は push ごとに発火するため、毎回新規投稿せず同一マーカーのコメントを更新する。
+          # tech-debt-scan / claude-review も同じ PR にコメントするため、edit-last ではなくマーカーで特定する。
+          # マーカーは --jq のフィルタ文字列に埋め込まず --arg で渡す（引用符を含む値でも壊れない）
+          EXISTING=$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
+            | jq -r --arg m "$MARKER" '.[] | select(.body | contains($m)) | .id' | head -n1)
+
+          if [ "${RC}" = "0" ]; then
+            # 検出なし: 既存コメントがあれば解消済みへ更新し、無ければ何も投稿しない
+            if [ -z "$EXISTING" ]; then
+              echo "検出なし・既存コメントなし。投稿しません。"
+              exit 0
+            fi
+            printf '%s\n\n✅ code smell の指摘は解消されました（%s）\n' "$MARKER" "${SHA:0:7}" > comment.md
+          else
+            # oxlint 等が CI で出す GitHub アノテーション形式（::warning file=...::メッセージ）は
+            # そのままではコメントとして読みにくいため path:line [rule] メッセージ へ整形する。
+            # ログ側の生出力は加工しない（PR の Files changed に inline アノテーションとして表示されるため）。
+            sed -E -e 's/^::(warning|error|notice) file=([^,]+),line=([0-9]+)[^:]*,title=([^:]*):: */\2:\3 [\4] /' \
+                   -e 's/^::(warning|error|notice) file=([^,]+),line=([0-9]+)[^:]*:: */\2:\3: /' \
+                   gate-output.txt > comment-body.txt
+            {
+              printf '%s\n\n## code smell 検出（助言・マージはブロックしません）\n\n' "$MARKER"
+              printf '対象コミット: `%s`\n\n' "${SHA:0:7}"
+              printf '<details open><summary>検出内容</summary>\n\n```\n'
+              # コメント本文の上限は 65536 文字。超過分は Actions のログを参照させる
+              head -c 55000 comment-body.txt
+              if [ "$(wc -c < comment-body.txt)" -gt 55000 ]; then
+                printf '\n...(以下省略。全文は Actions のログを参照)\n'
+              fi
+              # 検出出力が末尾改行なしで終わると閉じフェンスが最終行に連結しコードブロックが閉じないため改行を保証する
+              printf '\n```\n\n</details>\n\n'
+              printf '修正するか、意図的な逸脱であればそのままマージしてください。\n'
+            } > comment.md
+          fi
+
+          if [ -n "$EXISTING" ]; then
+            jq -n --rawfile body comment.md '{body: $body}' \
+              | gh api --method PATCH "repos/${REPO}/issues/comments/${EXISTING}" --input - >/dev/null
+            echo "既存コメント（id=${EXISTING}）を更新しました。"
+          else
+            jq -n --rawfile body comment.md '{body: $body}' \
+              | gh api --method POST "repos/${REPO}/issues/${PR}/comments" --input - >/dev/null
+            echo "コメントを投稿しました。"
+          fi

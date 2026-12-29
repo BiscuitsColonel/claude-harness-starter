@@ -1,0 +1,9 @@
+# Windows の Git は既定で改行を CRLF に変えて取り出す。bash は CRLF のスクリプトを読めないので、LF で取り出す
+* text=auto eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+Dockerfile text eol=lf
+*.png binary
+*.jpg binary

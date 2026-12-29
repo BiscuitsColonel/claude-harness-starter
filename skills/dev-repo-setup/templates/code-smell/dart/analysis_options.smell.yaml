@@ -1,0 +1,44 @@
+# dart analyze: code smell 検出設定（warn レベル・助言型）
+# dart analyze は --options 非対応のため、本ファイルのルールをプロジェクト直下の
+# analysis_options.yaml へマージして使う（hook はそれを自動参照する）。
+#
+# 注: build 内 setState 等の真の構造解析が必要な Flutter 固有アンチパターンは
+#     custom_lint + riverpod_lint をプロジェクトに導入して補完する。
+
+linter:
+  rules:
+    # パフォーマンス: const 活用
+    prefer_const_constructors: true
+    prefer_const_constructors_in_immutables: true
+    prefer_const_declarations: true
+    prefer_const_literals_to_create_immutables: true
+
+    # Widget 設計: StatelessWidget / イミュータブル優先
+    use_key_in_widget_constructors: true
+    avoid_unnecessary_containers: true
+    sized_box_for_whitespace: true
+
+    # 一般的 smell
+    avoid_print: true                 # ログ基盤を使う（print 放置禁止）
+    prefer_final_locals: true
+    prefer_final_fields: true
+    avoid_empty_else: true
+    unnecessary_await_in_return: true
+    avoid_redundant_argument_values: true
+    # await 漏れ・未処理 Future（lint を有効化しないと検出されない）
+    unawaited_futures: true
+    discarded_futures: true
+    # 例外の握りつぶし防止
+    avoid_catches_without_on_clauses: true
+    only_throw_errors: true
+
+analyzer:
+  errors:
+    # 未使用要素・デッドコードを warning に昇格
+    unused_import: warning
+    unused_local_variable: warning
+    unused_element: warning
+    dead_code: warning
+    # 上で有効化した Future 系 lint を warning に昇格
+    unawaited_futures: warning
+    discarded_futures: warning
