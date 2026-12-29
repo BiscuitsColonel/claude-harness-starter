@@ -584,22 +584,22 @@ fi
 if ! hook_present code-smell; then
   skip_block "hook 未導入（hooks/code-smell/不在）" \
     "semgrep: --validate が python/js/java の3ファイルすべてエラー0" \
-    "semgrep(python): raise 使用で no-raise-python が発火する" \
+    "semgrep(python): raise を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "semgrep(python): アサーションなし test_ 関数で no-assertion-test-python が発火する" \
     "semgrep(python): 実関数を呼ぶ @patch テストで no-mock-target-python は沈黙する" \
     "semgrep(python): patch 注入引数の直呼びで no-mock-target-python が発火する" \
-    "semgrep(js): throw 使用で no-throw-js が発火する" \
+    "semgrep(js): throw を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "semgrep(js): アサーションなし it() で no-assertion-test-js が発火する" \
     "semgrep(java): assert も verify も無い @Test で no-assertion-test-java が発火する" \
     "semgrep(java): verify() のみの @Test で no-assertion-test-java は沈黙する"
 elif ! command -v semgrep >/dev/null 2>&1; then
   for name in \
     "semgrep: --validate が python/js/java の3ファイルすべてエラー0" \
-    "semgrep(python): raise 使用で no-raise-python が発火する" \
+    "semgrep(python): raise を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "semgrep(python): アサーションなし test_ 関数で no-assertion-test-python が発火する" \
     "semgrep(python): 実関数を呼ぶ @patch テストで no-mock-target-python は沈黙する" \
     "semgrep(python): patch 注入引数の直呼びで no-mock-target-python が発火する" \
-    "semgrep(js): throw 使用で no-throw-js が発火する" \
+    "semgrep(js): throw を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "semgrep(js): アサーションなし it() で no-assertion-test-js が発火する" \
     "semgrep(java): assert も verify も無い @Test で no-assertion-test-java が発火する" \
     "semgrep(java): verify() のみの @Test で no-assertion-test-java は沈黙する"
@@ -624,7 +624,7 @@ else
     "${SEMGREP_FIXTURES_DIR}/py_no_assert.py" \
     "${SEMGREP_FIXTURES_DIR}/py_mock_ok.py" \
     "${SEMGREP_FIXTURES_DIR}/py_mock_bad.py" 2>/dev/null)
-  assert_semgrep_hit "semgrep(python): raise 使用で no-raise-python が発火する" \
+  assert_semgrep_absent "semgrep(python): raise を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "$SG_PY_OUT" "py_raise.py" "no-raise-python"
   assert_semgrep_hit "semgrep(python): アサーションなし test_ 関数で no-assertion-test-python が発火する" \
     "$SG_PY_OUT" "py_no_assert.py" "no-assertion-test-python"
@@ -637,7 +637,7 @@ else
     --emacs --no-git-ignore --quiet --metrics=off \
     "${SEMGREP_FIXTURES_DIR}/js_throw.js" \
     "${SEMGREP_FIXTURES_DIR}/js_no_assert.js" 2>/dev/null)
-  assert_semgrep_hit "semgrep(js): throw 使用で no-throw-js が発火する" \
+  assert_semgrep_absent "semgrep(js): throw を使っても指摘しない（Result 型を勧める規則は入れない）" \
     "$SG_JS_OUT" "js_throw.js" "no-throw-js"
   assert_semgrep_hit "semgrep(js): アサーションなし it() で no-assertion-test-js が発火する" \
     "$SG_JS_OUT" "js_no_assert.js" "no-assertion-test-js"

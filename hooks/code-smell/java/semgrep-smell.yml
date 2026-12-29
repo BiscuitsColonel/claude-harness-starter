@@ -1,17 +1,4 @@
 rules:
-  - id: no-throw-in-public-method-java
-    languages: [java]
-    severity: INFO
-    message: >-
-      publicメソッドがthrowしています。ドメイン層・ユースケース層ではエラーを例外ではなく
-      Result/Either型等の戻り値で表現できないか検討してください。
-      本ルールはファイルパス・パッケージ名から層を機械的に判定できないため、全publicメソッドの
-      throwを対象にした汎用検出です。コントローラ層の例外ハンドリングやフレームワーク規約上
-      必要なthrow等、正当な用途も多く含まれるため参考情報（INFO）として扱ってください。
-    patterns:
-      - pattern: |
-          public $RET $METHOD(...) { ... throw $E; ... }
-
   - id: no-mock-of-injectmocks-type-java
     languages: [java]
     severity: WARNING
