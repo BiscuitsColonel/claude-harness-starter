@@ -1,0 +1,45 @@
+# ruff: code smell 検出設定（warn レベル・助言型）
+# Google Python Style Guide 準拠の構造・ロジック系ルール。
+# Stop hook (code-smell-check.sh) から編集された .py ファイルに限定して実行される。
+
+[lint]
+select = [
+    # --- 基本 ---
+    "F",     # pyflakes: 未使用 import・未定義名・論理エラー
+    "E",     # pycodestyle errors
+
+    # --- Google Python Style: バグ防止 ---
+    "B",     # flake8-bugbear: ミュータブルデフォルト引数・バグになりやすいパターン
+    "RSE",   # flake8-raise: 例外の正しい送出
+
+    # --- Google Python Style: 簡潔さ ---
+    "SIM",   # flake8-simplify: 冗長な書き方の単純化
+    "C4",    # flake8-comprehensions: 不要なリスト/辞書内包表記
+    "UP",    # pyupgrade: モダンな Python 構文への移行
+    "PIE",   # flake8-pie: 不要なコード・冗長パターン
+    "RUF",   # ruff 固有ルール
+
+    # --- Google Python Style: 命名 ---
+    "N",     # pep8-naming: CapWords(クラス), lower_with_under(関数/変数)
+
+    # --- パフォーマンス ---
+    "PERF",  # perflint: パフォーマンスアンチパターン
+
+    # --- コード品質 ---
+    "RET",   # flake8-return: 冗長・不要な return
+    "ARG",   # flake8-unused-arguments: 未使用引数
+    "TRY",   # tryceratops: 例外処理アンチパターン（握りつぶし検出）
+    "T20",   # flake8-print: print 放置（ログ基盤を使う）
+    "FIX",   # flake8-fixme: TODO/FIXME 放置検出
+]
+
+ignore = [
+    "E501",  # 行長はフォーマッタに委ねる
+]
+
+[lint.per-file-ignores]
+"**/test_*.py" = ["ARG", "T20"]
+"**/*_test.py" = ["ARG", "T20"]
+
+# Skills の CLI スクリプト: print(stderr) と日本語UI全角文字は意図的
+"**/skills/**/scripts/**/*.py" = ["T20", "RUF001", "RUF002", "RUF003"]

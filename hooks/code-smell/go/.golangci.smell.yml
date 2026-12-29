@@ -1,0 +1,48 @@
+# golangci-lint: code smell 検出設定（warn レベル・助言型）
+# Google Go Style Guide 準拠: correctness（正確性）+ simplicity（簡潔さ）を重視。
+# Stop hook (code-smell-check.sh) から編集された .go ファイルに限定して実行される。
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # --- Google Go Style: correctness ---
+    - errcheck      # エラーの握りつぶし検出
+    - govet         # 疑わしい構造体・printf 書式ミスマッチ・unreachable code
+    - staticcheck   # 総合的な静的解析（非推奨 API・不正な API 呼び出し等。v2 で gosimple/stylecheck を統合済み）
+    - ineffassign   # 無効な代入
+    - unused        # 未使用の定数・変数・関数・型
+
+    # --- Google Go Style: simplicity ---
+    - gocritic      # 一般的な code smell・アンチパターン
+
+    # --- リソースリーク防止 ---
+    - bodyclose     # HTTP レスポンスボディの閉じ忘れ
+    - rowserrcheck  # sql.Rows の Err() 未チェック
+    - sqlclosecheck # sql.Rows/Stmt の Close 忘れ
+
+    # --- 禁止パターン ---
+    # Java/JS/Python の semgrep にある「回避策のコメントを添えた待ち（time.Sleep 等）」の検出は、
+    # Go には置いていない。forbidigo は識別子しか見ずコメントを読めず、godox はコメントの語を
+    # 拾えても隣の呼び出しを条件にできないため、time.Sleep か回避策の語のどちらか一方だけを
+    # 全件拾うことになり、助言として意味のある件数に絞れない。
+    - forbidigo
+
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: 'fmt\.Print.*$'
+          msg: "本番コードでの fmt.Print 系はログ基盤を使用してください（log/slog 等）"
+      analyze-types: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

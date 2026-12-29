@@ -1,0 +1,12 @@
+# prompt-injection-guard.sh Layer 3: 注入検知後でも止めない（外部発信を伴わない）Bash コマンド。
+# 語中一致（weigh の gh・gitpush の git push）で誤検知しないことの確認も兼ねる。
+# 1行1コマンド。空行と # 始まりの行は無視される。
+ls -la
+git status --porcelain
+git diff --stat
+grep -rn "TODO" src/
+python3 -m pytest -q
+sed -n "1,20p" README.md
+./scripts/gitpush.sh --dry-run
+weigh_options --help
+bash hooks/tests/run-hook-tests.sh

@@ -1,0 +1,79 @@
+# このリポジトリは ~/.claude にそのまま置く。Claude Code 自身が ~/.claude に書くもの（ログイン情報・会話の記録・
+# キャッシュ・個人の設定）を追跡しないよう、ここで除外する。git pull がそれらとぶつからず、個人のデータが混ざらない
+
+# ログイン情報・個人の設定
+.credentials.json
+.claude.json
+.claude.json.backup
+settings.local.json
+remote-settings*
+policy-limits.json*
+mcp-needs-auth-cache.json
+*.env
+.env*
+
+# 会話の記録・履歴・作業の状態
+/projects/
+history.jsonl
+file-history/
+todos/
+plans/
+tasks/
+/tasks/
+sessions/
+session-env/
+shell-snapshots/
+paste-cache/
+usage-data/
+backups/
+feedback
+jobs/
+state/
+telemetry/
+debug/
+statsig/
+
+# キャッシュ・ログ・実行中の状態
+cache/
+.cache/
+image-cache/
+logs/
+stats-cache.json
+daemon/
+daemon.*
+.update.lock
+.last-cleanup
+.last-update-result.json
+gh-pr-status-cache.json
+security/
+chrome/
+
+# Claude Code が入れるもの（プラグイン・IDE 連携）
+/plugins/
+ide/
+
+# hook が書く状態（検知の印・前回どこまで読んだか）
+hooks/.state/
+
+# 自分だけの rule・skill・設定（このリポジトリの更新とぶつからない名前で置く）
+rules/personal-*.md
+skills/personal-*/
+CLAUDE.local.md
+
+# 以前の自分の設定を退避したもの（README の手順）
+*.bak
+
+# 一時ファイル・OS・エディタ
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+node_modules/
+
+# Claude Code がこのディレクトリをプロジェクトとして開いたときに書くもの
+/.claude/

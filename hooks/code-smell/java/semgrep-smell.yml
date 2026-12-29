@@ -1,0 +1,90 @@
+rules:
+  - id: no-throw-in-public-method-java
+    languages: [java]
+    severity: INFO
+    message: >-
+      publicメソッドがthrowしています。ドメイン層・ユースケース層ではエラーを例外ではなく
+      Result/Either型等の戻り値で表現できないか検討してください。
+      本ルールはファイルパス・パッケージ名から層を機械的に判定できないため、全publicメソッドの
+      throwを対象にした汎用検出です。コントローラ層の例外ハンドリングやフレームワーク規約上
+      必要なthrow等、正当な用途も多く含まれるため参考情報（INFO）として扱ってください。
+    patterns:
+      - pattern: |
+          public $RET $METHOD(...) { ... throw $E; ... }
+
+  - id: no-mock-of-injectmocks-type-java
+    languages: [java]
+    severity: WARNING
+    message: >-
+      @InjectMocksが付与されたフィールドと同じ型を@Mockでもモック化しています。
+      テスト対象そのものをモック化すると実装を検証しないテストになります。
+      @InjectMocksのフィールドは実体を使用し、依存先のみを@Mockにしてください。
+      本ルールは同一クラス内で@Mockと@InjectMocksが同じ型名を持つ場合を検出する
+      ヒューリスティックです。同名で別パッケージの型がある場合等、完全な型解決は
+      できないため誤検知・見逃しの余地があります。
+    patterns:
+      - pattern: |
+          @InjectMocks
+          $TYPE $INJECTFIELD;
+      - pattern-inside: |
+          class $CLASS {
+            ...
+            @Mock
+            $TYPE $MOCKFIELD;
+            ...
+          }
+
+  - id: no-assertion-test-java
+    languages: [java]
+    severity: WARNING
+    message: >-
+      @Testメソッド内にassert系の呼び出し（JUnitのassertEquals/assertTrue等、
+      AssertJのassertThat等）もMockitoのverify()も見つかりません。結果を検証しないテストは意味を持ちません。
+      本ルールは正規表現でassert/verify系メソッド名の呼び出しをテキスト検索するヒューリスティックです。
+      独自定義のカスタムアサーションヘルパーを使うテストは誤検出することがあるため、
+      検出時は個別に確認してください。
+    patterns:
+      - pattern: |
+          @Test
+          void $METHOD(...) { ... }
+      - pattern-not-regex: assert[A-Za-z]*\(
+      - pattern-not-regex: verify[A-Za-z]*\(
+
+  # 根本原因を直さずに時間で待つ回避策と、それを正当化するコメントの組を検出する。
+  # semgrep のパターンはコメントを構文木に持たないため、ファイル本文への正規表現で当て、
+  # 報告する位置は focus-metavariable で待ちの呼び出しに絞る。
+  # 見逃す形: コメントと呼び出しの間に空行や2行以上のコードがある、待ちを自前のヘルパー
+  # （名前が下の一覧に無いもの）で包んでいる、回避策の語を一覧に無い言い回しで書いている。
+  # 誤って当たる形: 文字列リテラルの中のコメント記号、回避策ではない文脈での「回避」「タイミング」。
+  # テストは対象外にする。テストの待ちは非同期の完了を待つ書き方（ポーリングのヘルパー等）へ
+  # 直すもので、「待たせている側の原因を直す」という本ルールの助言とは直し方が違うため。
+  # ルール id に回避策の語（workaround 等）を入れない。nosemgrep の注記に id を書くと、
+  # その注記自体が回避策のコメントとして当たるため。
+  - id: no-justified-timed-wait-java
+    languages: [java]
+    severity: WARNING
+    message: >-
+      待ち・タイマーの呼び出しの直前か同じ行に、回避策であることを示すコメント
+      （暫定・一旦・とりあえず・workaround・hack・タイミング 等）があります。
+      時間で待つ回避策は、何の完了を待っているのかを隠したまま処理を遅くし、
+      同じ形が別の箇所へ写されて広がります。なぜ待つ必要があるのかを突き止め、
+      完了の通知・イベント・条件付きのポーリングなど、待たせている側の原因を直してください。
+      直せない理由があるなら、コメントを「抑制の理由: …」の形に書き換えて、なぜ直せないかを
+      書いてください（この形のコメントは検出しません）。
+    paths:
+      exclude:
+        - '*Test.java'
+        - '*Tests.java'
+        - '*IT.java'
+        - '**/src/test/**'
+    patterns:
+      - pattern-either:
+          # 連続するコメント行のどこかに回避策の語があり、その直後の行が待ちの呼び出し。
+          # 間に1行だけ、ブロックや呼び出しを開く行（とその直後のコメント）を挟んでもよい。
+          - pattern-regex: '(?m)^(?:[ \t]*(?://|/\*|\*)[^\n]*\n)*[ \t]*(?://|/\*|\*)[^\n]*(?i:暫定|一旦|いったん|とりあえず|取り敢えず|取りあえず|応急|その場しのぎ|回避|ワークアラウンド|workaround|work[- ]around|\bhack|kludge|temporar(?:y|ily)|\bfixme\b|\bfor now\b|quick fix|待たないと|タイミング|少し待|しばらく待|念のため|念の為|様子見|race condition|flaky)[^\n]*\n(?:[ \t]*(?://|/\*|\*)[^\n]*\n)*(?:(?![ \t]*(?://|/\*|\*))[^\n]*(?:\{|\()[ \t]*\n(?:[ \t]*(?://|/\*|\*)[^\n]*\n)*)?(?![ \t]*(?://|/\*|\*))[^\n]*?(?P<CALL>\b(?:Thread\.sleep|(?:TimeUnit\.)?(?:NANOSECONDS|MICROSECONDS|MILLISECONDS|SECONDS|MINUTES|HOURS|DAYS)\.sleep)\s*\()'
+          # 待ちの呼び出しと同じ行の末尾コメントに回避策の語がある。
+          - pattern-regex: '(?m)^(?:[ \t]*(?://|/\*|\*)[^\n]*\n)*(?![ \t]*(?://|/\*|\*))[^\n]*?(?P<CALL>\b(?:Thread\.sleep|(?:TimeUnit\.)?(?:NANOSECONDS|MICROSECONDS|MILLISECONDS|SECONDS|MINUTES|HOURS|DAYS)\.sleep)\s*\()[^\n]*(?://|/\*)[^\n]*(?i:暫定|一旦|いったん|とりあえず|取り敢えず|取りあえず|応急|その場しのぎ|回避|ワークアラウンド|workaround|work[- ]around|\bhack|kludge|temporar(?:y|ily)|\bfixme\b|\bfor now\b|quick fix|待たないと|タイミング|少し待|しばらく待|念のため|念の為|様子見|race condition|flaky)'
+      # どちらの正規表現も、呼び出しの上に連なるコメントのかたまりの先頭から当てる。
+      # かたまりのどこかに「抑制の理由」と書いてあれば、その検出ごと外れる。
+      - pattern-not-regex: '抑制の理由'
+      - focus-metavariable: $CALL

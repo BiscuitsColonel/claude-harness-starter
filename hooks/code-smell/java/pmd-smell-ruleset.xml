@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="code-smell"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+
+  <description>
+    全プロジェクト共通の Java code smell 検出セット（warn 相当 priority 3）。
+    Google Java Style Guide 準拠の一般ルールと、会社固有のバックエンド規約を検出する。
+    偽陽性は Stop hook 側でエージェントが判断する。
+  </description>
+
+  <!-- ============ 一般ルール（Google Java Style Guide 準拠） ============ -->
+
+  <!-- 例外の握りつぶし（空の catch ブロック） -->
+  <rule name="NoEmptyCatchBlock"
+        language="java"
+        message="空の catch ブロックは例外の握りつぶしです。エラーは値で返すか一元的に処理してください。"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+    <priority>3</priority>
+    <properties>
+      <property name="xpath">
+        <value><![CDATA[
+//CatchClause[Block[not(*)]]
+        ]]></value>
+      </property>
+    </properties>
+  </rule>
+
+  <!-- Throwable / 汎用 Exception の包括キャッチ禁止 -->
+  <rule ref="category/java/errorprone.xml/AvoidCatchingThrowable"
+        message="Throwable のキャッチは避けてください。具体的な例外型をキャッチします。">
+    <priority>3</priority>
+  </rule>
+
+  <!-- 未使用の private フィールド -->
+  <rule ref="category/java/bestpractices.xml/UnusedPrivateField"
+        message="未使用の private フィールドです。不要なコードは削除してください。">
+    <priority>3</priority>
+  </rule>
+
+  <!-- 未使用のローカル変数 -->
+  <rule ref="category/java/bestpractices.xml/UnusedLocalVariable"
+        message="未使用のローカル変数です。不要なコードは削除してください。">
+    <priority>3</priority>
+  </rule>
+
+  <!-- 不要な import -->
+  <rule ref="category/java/codestyle.xml/UnnecessaryImport"
+        message="未使用または不要な import です。削除してください。">
+    <priority>3</priority>
+  </rule>
+
+  <!-- 認知的複雑度（メソッドが複雑すぎる） -->
+  <rule ref="category/java/design.xml/CognitiveComplexity"
+        message="メソッドの認知的複雑度が高すぎます。分割を検討してください。">
+    <priority>3</priority>
+    <properties>
+      <property name="reportLevel" value="15" />
+    </properties>
+  </rule>
+
+  <!-- System.out / System.err 直書き（ログ基盤を使う） -->
+  <rule name="NoSystemPrintln"
+        language="java"
+        message="System.out/System.err への直接出力は禁止です。ログ基盤（SLF4J 等）を使用してください。"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+    <priority>3</priority>
+    <properties>
+      <property name="xpath">
+        <value><![CDATA[
+//FieldAccess[@Name='out' or @Name='err'][./TypeExpression//ClassType[@SimpleName='System']]
+        ]]></value>
+      </property>
+    </properties>
+  </rule>
+
+  <!-- TODO / FIXME 放置 -->
+  <rule ref="category/java/documentation.xml/CommentContent"
+        message="TODO / FIXME コメントは実装完了前に解決してください。">
+    <priority>3</priority>
+    <properties>
+      <property name="forbiddenRegex" value="(?i)(TODO|FIXME)"/>
+    </properties>
+  </rule>
+
+  <!-- ============ セキュリティルール（暗号関連） ============ -->
+
+  <!-- 固定IV（初期化ベクトル）の直書き -->
+  <rule name="NoFixedIvParameterSpec"
+        language="java"
+        message="new byte[N]をそのままIvParameterSpecに渡しています。固定IV(全ゼロ)による鍵ストリーム再利用の脆弱性です。SecureRandomで生成するか、平文からHMAC等で導出してください。"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+    <priority>3</priority>
+    <properties>
+      <property name="xpath">
+        <value><![CDATA[
+//ConstructorCall[ClassType[@SimpleName='IvParameterSpec']][ArgumentList/ArrayAllocation]
+        ]]></value>
+      </property>
+    </properties>
+  </rule>
+
+  <!-- ============ セキュリティルール（通信関連） ============ -->
+
+  <!-- JSch StrictHostKeyChecking=no（ホストキー検証無効化。MITM攻撃に対して脆弱） -->
+  <rule name="NoDisabledStrictHostKeyChecking"
+        language="java"
+        message="StrictHostKeyChecking=no はホストキー検証を無効化しMITM攻撃に対して脆弱です。known_hosts等による検証を有効にしてください。"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+    <priority>3</priority>
+    <properties>
+      <property name="xpath">
+        <value><![CDATA[
+//MethodCall[@MethodName='setConfig'][ArgumentList/StringLiteral[1][@ConstValue='StrictHostKeyChecking']][ArgumentList/StringLiteral[2][@ConstValue='no']]
+        ]]></value>
+      </property>
+    </properties>
+  </rule>
+
+
+  <!-- 目的不明の名前禁止（Service/Manager/Processor 等の接尾辞そのもの、IService 等の I+接尾辞） -->
+  <rule name="NoPurposelessTypeName"
+        language="java"
+        message="クラス/インターフェース名が Service/Manager/Processor という接尾辞そのもの、または IService のような命名です。責務を表す具体的な名前にしてください。"
+        class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+    <priority>3</priority>
+    <properties>
+      <property name="xpath">
+        <value><![CDATA[
+//ClassDeclaration[@SimpleName = ('Service', 'Manager', 'Processor', 'IService', 'IManager', 'IProcessor')]
+        ]]></value>
+      </property>
+    </properties>
+  </rule>
+
+</ruleset>

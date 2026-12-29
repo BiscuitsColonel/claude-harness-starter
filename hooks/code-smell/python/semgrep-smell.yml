@@ -1,0 +1,192 @@
+rules:
+  - id: no-fixed-iv-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      固定値のIV/nonceを暗号化に渡しています。全ゼロや固定バイト列は鍵ストリーム再利用の脆弱性です。
+      os.urandom()やsecrets.token_bytes()で都度ランダムに生成してください。
+    patterns:
+      - pattern-either:
+          - pattern: modes.CBC(b"...")
+          - pattern: modes.CBC(b"..." * $N)
+          - pattern: modes.CBC(bytes(...))
+          - pattern: modes.CBC(bytearray(...))
+          - pattern: modes.CTR(b"...")
+          - pattern: modes.CTR(b"..." * $N)
+          - pattern: modes.CTR(bytes(...))
+          - pattern: modes.CTR(bytearray(...))
+          - pattern: modes.OFB(b"...")
+          - pattern: modes.OFB(b"..." * $N)
+          - pattern: modes.OFB(bytes(...))
+          - pattern: modes.OFB(bytearray(...))
+          - pattern: modes.CFB(b"...")
+          - pattern: modes.CFB(b"..." * $N)
+          - pattern: modes.CFB(bytes(...))
+          - pattern: modes.CFB(bytearray(...))
+          - pattern: AES.new($KEY, $MODE, b"...")
+          - pattern: AES.new($KEY, $MODE, b"..." * $N)
+          - pattern: AES.new($KEY, $MODE, bytes(...))
+          - pattern: AES.new($KEY, $MODE, bytearray(...))
+          - pattern: DES3.new($KEY, $MODE, b"...")
+          - pattern: DES3.new($KEY, $MODE, b"..." * $N)
+          - pattern: DES3.new($KEY, $MODE, bytes(...))
+          - pattern: DES3.new($KEY, $MODE, bytearray(...))
+
+  - id: no-vacuous-assert-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      常に真になるリテラルアサーション（assert True 等）は実際の振る舞いを検証していません。
+      対象の処理結果や状態を検証する具体的な条件をアサーションしてください。
+    patterns:
+      - pattern-either:
+          - pattern: assert True
+          - pattern: assert True, $MSG
+
+  - id: no-tautological-assert-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      同一変数同士を比較するアサーション（assert $X == $X）は値に関わらず常に真になり、
+      実際の振る舞いを検証していません。期待する具体的な値と比較してください。
+    patterns:
+      - pattern-either:
+          - pattern: assert $X == $X
+          - pattern: assert $X == $X, $MSG
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^[^()]*$
+
+  # 意味的に「エラーを値で返すべきか例外送出が適切か」を判定することは困難なため、
+  # raise 文の使用箇所を機械的に列挙するだけの発見的ルール。ライブラリ境界での変換や
+  # プログラミングエラーの通知等、raise が適切なケースも数多く検出するため、
+  # 検出＝修正必須ではなく個別に妥当性を判断すること。過検出が多い前提で severity は INFO とする。
+  - id: no-raise-python
+    languages: [python]
+    severity: INFO
+    message: >-
+      raise で例外を送出しています。呼び出し元でのエラーハンドリングを型で強制したい場合は、
+      例外送出ではなく Result/Either 型や (value, error) のようなタプルで結果を返す設計も検討してください。
+      本ルールは raise の使用箇所を機械的に検出するのみで、送出が不適切かどうかの意味的判断は行いません。
+      ライブラリ境界でのエラー変換やプログラミングエラーの通知など、raise が適切なケースも検出するため、
+      検出された箇所ごとに妥当性を個別に判断してください。
+    patterns:
+      - pattern-either:
+          - pattern: raise $EXC
+          - pattern: raise
+
+  # 「テスト対象かどうか」は意味的にしか判定できないため、下記2パターンに限定したヒューリスティック。
+  # 1) @patch/@mock.patch でクラス/関数を丸ごと差し替え、差し替えた値をそのままコンストラクタ/関数として
+  #    呼び出している（= 実体ではなくモックを呼んでいる）
+  # 2) MagicMock() を変数に代入し、その変数をそのままコンストラクタとして呼び出している
+  # 外部依存を意図的に丸ごとモック化する正当なケース（patch.object を with 文で使う等）は対象外にしているが、
+  # 完全な誤検出排除はできないため、検出時は個別に妥当性を判断すること。
+  - id: no-mock-target-python
+    languages: [python]
+    severity: INFO
+    message: >-
+      patch/MagicMock でテスト対象と思われるクラス・関数そのものを丸ごと差し替え、
+      差し替えた値をそのままコンストラクタ/関数として呼び出しています。
+      テスト対象自体をモック化すると実ロジックを一切通らないテストになるおそれがあります。
+      本ルールは「patch/MagicMock で得た値をそのまま呼び出している」形をヒューリスティックに検出するもので、
+      patch対象が本当にテスト対象かどうかの意味的判定は行いません。外部依存を意図的に丸ごとモック化する
+      正当なケースも誤検出しうるため、個別に妥当性を判断してください。
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @patch("$PATH")
+              def $TEST($MOCK, ...):
+                  ...
+                  $RESULT = $MOCK(...)
+                  ...
+          - pattern: |
+              @mock.patch("$PATH")
+              def $TEST($MOCK, ...):
+                  ...
+                  $RESULT = $MOCK(...)
+                  ...
+          - pattern: |
+              $CLS = MagicMock()
+              ...
+              $INSTANCE = $CLS(...)
+
+  # assert文/self.assertXxx系/mock の assert_called系（いずれも "assert" 始まり）/pytest.raises の
+  # いずれも本文に現れないテスト関数を検出する。カスタムアサーションヘルパー関数（例: assert_helper(x) ではなく
+  # 独自定義の check_result(x) 等）を使っている場合は誤検出するため、検出時は個別に確認すること。
+  - id: no-assertion-test-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      アサーションを含まないテスト関数です。何を検証しているか不明で、実質的に何も検証していない
+      おそれがあります。assert文やpytest/unittestのassert系メソッドで結果を検証してください。
+      本ルールは代表的なアサーション形式（assert文、$OBJ.assertXxx()/assert_called系、pytest.raises）が
+      本文に1つも見つからない場合に発火するヒューリスティックです。カスタムのアサーションヘルパー関数を
+      使っている場合は誤検出することがあるため、検出時は個別に確認してください。
+    patterns:
+      - pattern: |
+          def $TEST(...):
+              ...
+      - metavariable-regex:
+          metavariable: $TEST
+          regex: ^test_
+      - pattern-not: |
+          def $TEST(...):
+              ...
+              assert ...
+              ...
+      - pattern-not:
+          patterns:
+            - pattern: |
+                def $TEST(...):
+                    ...
+                    $OBJ.$ASSERT(...)
+                    ...
+            - metavariable-regex:
+                metavariable: $ASSERT
+                regex: ^assert
+      - pattern-not: |
+          def $TEST(...):
+              ...
+              with pytest.raises(...):
+                  ...
+              ...
+
+  # 根本原因を直さずに時間で待つ回避策と、それを正当化するコメントの組を検出する。
+  # semgrep のパターンはコメントを構文木に持たないため、ファイル本文への正規表現で当て、
+  # 報告する位置は focus-metavariable で待ちの呼び出しに絞る。
+  # 見逃す形: コメントと呼び出しの間に空行や2行以上のコードがある、待ちを自前のヘルパー
+  # （名前が下の一覧に無いもの）で包んでいる、回避策の語を一覧に無い言い回しで書いている。
+  # 誤って当たる形: 文字列リテラルの中のコメント記号、回避策ではない文脈での「回避」「タイミング」。
+  # テストは対象外にする。テストの待ちは非同期の完了を待つ書き方（ポーリングのヘルパー等）へ
+  # 直すもので、「待たせている側の原因を直す」という本ルールの助言とは直し方が違うため。
+  # ルール id に回避策の語（workaround 等）を入れない。nosemgrep の注記に id を書くと、
+  # その注記自体が回避策のコメントとして当たるため。
+  - id: no-justified-timed-wait-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      待ち・タイマーの呼び出しの直前か同じ行に、回避策であることを示すコメント
+      （暫定・一旦・とりあえず・workaround・hack・タイミング 等）があります。
+      時間で待つ回避策は、何の完了を待っているのかを隠したまま処理を遅くし、
+      同じ形が別の箇所へ写されて広がります。なぜ待つ必要があるのかを突き止め、
+      完了の通知・イベント・条件付きのポーリングなど、待たせている側の原因を直してください。
+      直せない理由があるなら、コメントを「抑制の理由: …」の形に書き換えて、なぜ直せないかを
+      書いてください（この形のコメントは検出しません）。
+    paths:
+      exclude:
+        - 'test_*.py'
+        - '*_test.py'
+        - 'conftest.py'
+        - '**/test/**'
+        - '**/tests/**'
+    patterns:
+      - pattern-either:
+          # 連続するコメント行のどこかに回避策の語があり、その直後の行が待ちの呼び出し。
+          # 間に1行だけ、ブロックや呼び出しを開く行（とその直後のコメント）を挟んでもよい。
+          - pattern-regex: '(?m)^(?:[ \t]*#[^\n]*\n)*[ \t]*#[^\n]*(?i:暫定|一旦|いったん|とりあえず|取り敢えず|取りあえず|応急|その場しのぎ|回避|ワークアラウンド|workaround|work[- ]around|\bhack|kludge|temporar(?:y|ily)|\bfixme\b|\bfor now\b|quick fix|待たないと|タイミング|少し待|しばらく待|念のため|念の為|様子見|race condition|flaky)[^\n]*\n(?:[ \t]*#[^\n]*\n)*(?:(?![ \t]*#)[^\n]*:[ \t]*\n(?:[ \t]*#[^\n]*\n)*)?(?![ \t]*#)[^\n]*?(?P<CALL>\bsleep\s*\()'
+          # 待ちの呼び出しと同じ行の末尾コメントに回避策の語がある。
+          - pattern-regex: '(?m)^(?:[ \t]*#[^\n]*\n)*(?![ \t]*#)[^\n]*?(?P<CALL>\bsleep\s*\()[^\n]*#[^\n]*(?i:暫定|一旦|いったん|とりあえず|取り敢えず|取りあえず|応急|その場しのぎ|回避|ワークアラウンド|workaround|work[- ]around|\bhack|kludge|temporar(?:y|ily)|\bfixme\b|\bfor now\b|quick fix|待たないと|タイミング|少し待|しばらく待|念のため|念の為|様子見|race condition|flaky)'
+      # どちらの正規表現も、呼び出しの上に連なるコメントのかたまりの先頭から当てる。
+      # かたまりのどこかに「抑制の理由」と書いてあれば、その検出ごと外れる。
+      - pattern-not-regex: '抑制の理由'
+      - focus-metavariable: $CALL
