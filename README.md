@@ -26,7 +26,7 @@ Claude Code を一度起動したことがあれば、`~/.claude` フォルダ�
 cd ~/.claude 2>/dev/null || mkdir -p ~/.claude && cd ~/.claude; for f in settings.json CLAUDE.md; do [ -f "$f" ] && mv "$f" "$f.bak"; done; ls
 ```
 
-**2. このリポジトリを取り込む。** 同じ Git Bash で、次を1行ずつ貼って実行します。
+**2. このリポジトリを取り込む。** 同じ Git Bash で、次の5行をまとめてコピーし、右クリックの Paste で貼り付けて Enter を押します（Git Bash では Ctrl+V で貼り付けられません）。
 
 ```bash
 cd ~/.claude
@@ -70,6 +70,20 @@ hook のスクリプトは Git Bash で動きます。必要な道具（gh・Pyt
 ## 自分の設定を足すとき
 
 自分だけの rule は `rules/personal-<名前>.md`、skill は `skills/personal-<名前>/` に置いてください。この名前は git の追跡から外してあるので、更新のときにぶつかりません。
+
+## 自分の GitHub で管理するとき
+
+自分で rule や skill を足していくなら、`~/.claude` を自分の GitHub のリポジトリに移すと、変えた記録が残り、別のパソコンにも同じ設定を入れられます。
+
+1. GitHub のアカウントが無ければ、https://github.com/signup で作ります（メールアドレス・パスワード・ユーザー名を入れ、メールに届いた確認のコードを入れる）
+2. 右上の「＋」から「New repository」を選び、名前を入れて「Private」を選び、「Create repository」を押します
+3. Git Bash で `cd ~/.claude` と打ってから `claude` を起動し、作ったリポジトリの URL を添えて、次のように頼みます
+
+```
+https://github.com/<あなたのユーザー名>/<リポジトリ名> に、ここを移して。元のハーネスの更新も取り込めるようにして
+```
+
+初めて GitHub へ送るときに、GitHub にサインインする画面が出ます。サインインは自分で行ってください。
 
 ## 更新するとき
 
