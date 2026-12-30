@@ -16,17 +16,17 @@ Windows で Claude Code を使い始めた人向けの、Claude Code の追加�
 - **GitHub CLI（gh）**: PR のレビュー確認の hook が使います
 - **Python**: 一部の hook が、判定を細かくするのに使います
 
-## 入れ方
+## インストール
 
 Claude Code を一度起動したことがあれば、`~/.claude` フォルダはもうあります（`~` はユーザーのフォルダ、たとえば `C:\Users\<名前>` のことです）。
 
-**1. 前の設定を退避する。** `~/.claude` に `settings.json` か `CLAUDE.md` があると、git はそれを上書きせずに止まります。スタートメニューから「Git Bash」を開き、次の1行を貼って Enter を押します。無いファイルについては何も起きません。
+**1. 前の設定をよけておく。** `~/.claude` に `settings.json` か `CLAUDE.md` があると、git はそれを上書きせずに止まります。スタートメニューから「Git Bash」を開き、次の1行を貼って Enter を押します。無いファイルについては何も起きません。
 
 ```bash
 cd ~/.claude 2>/dev/null || mkdir -p ~/.claude && cd ~/.claude; for f in settings.json CLAUDE.md; do [ -f "$f" ] && mv "$f" "$f.bak"; done; ls
 ```
 
-**2. このリポジトリを取り込む。** 同じ Git Bash で、次の5行をまとめてコピーし、右クリックの Paste で貼り付けて Enter を押します（Git Bash では Ctrl+V で貼り付けられません）。
+**2. このハーネスをダウンロードする。** 同じ Git Bash で、次の5行をまとめてコピーし、右クリックの Paste で貼り付けて Enter を押します（Git Bash では Ctrl+V で貼り付けられません）。
 
 ```bash
 cd ~/.claude
@@ -86,9 +86,9 @@ https://github.com/<あなたのユーザー名>/<リポジトリ名> に、こ�
 
 初めて GitHub へ送るときに、GitHub にサインインする画面が出ます。サインインは自分で行ってください。
 
-## 更新するとき
+## アップデート
 
-Git Bash で次を実行します。
+新しい版を `git pull` で取ってきます。Git Bash で次を実行します。
 
 ```bash
 cd ~/.claude && git pull
@@ -100,9 +100,9 @@ cd ~/.claude && git pull
 cd ~/.claude && git stash && git pull && git stash pop
 ```
 
-## 外すとき
+## アンインストール
 
-このリポジトリが置いたファイルと `.git` だけを消し、退避した設定を戻します。会話の記録やログイン情報は消えません。
+このハーネスのファイルを消して、インストールの前によけておいた設定を元に戻します。
 
 ```bash
 cd ~/.claude && git ls-files -z | xargs -0 rm -f && rm -rf .git && for f in settings.json CLAUDE.md; do [ -f "$f.bak" ] && mv "$f.bak" "$f"; done
