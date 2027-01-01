@@ -150,6 +150,20 @@ const EVAL_SCHEMA = {
   properties: {
     summary: { type: 'string' },
     issues: { type: 'array', items: ISSUE_SCHEMA },
+    // 受け入れ条件ごとの判定。指摘の有無だけで承認すると、条件を確かめずに「問題なし」と返した評価も通るため、
+    // 条件のあるタスクでは1件ずつ返させ、証拠（NOT_CHECKED なら確かめられなかった理由）を validateEvaluation が検査する
+    criteria_results: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          status: { type: 'string', enum: ['PASS', 'FAIL', 'NOT_CHECKED'] },
+          evidence: { type: 'string' },
+        },
+        required: ['index', 'status', 'evidence'],
+      },
+    },
     task_signal: { type: 'string', enum: ['CONTINUE', 'BACK', 'ESCALATE'] },
     escalation_reason: { type: 'string' },
     back_reason: { type: 'string' },
@@ -419,14 +433,28 @@ function validateIssue(issue) {
   return errors
 }
 
-// 評価全体を検証し {index, title, disposition, message} の配列を返す
-function validateEvaluation(evaluation) {
+// 評価全体を検証し {index, title, disposition, message} の配列を返す。
+// criteriaCount は受け入れ条件の件数で、1件以上なら条件ごとの判定（criteria_results）を必須にする
+function validateEvaluation(evaluation, criteriaCount = 0) {
   const errors = []
   evaluation.issues.forEach((issue, index) => {
     for (const message of validateIssue(issue)) {
       errors.push({ index, title: issue.title || '(無題)', disposition: issue.disposition, message: `issues[${index}]「${issue.title || '(無題)'}」: ${message}` })
     }
   })
+  const results = Array.isArray(evaluation.criteria_results) ? evaluation.criteria_results : []
+  for (let n = 1; n <= criteriaCount; n++) {
+    const r = results.find(x => x && x.index === n)
+    let message = null
+    if (!r) message = '判定が無い。PASS・FAIL・NOT_CHECKED のどれかと証拠を返す'
+    else if (!['PASS', 'FAIL', 'NOT_CHECKED'].includes(r.status)) message = `status「${r.status}」は使えない。PASS・FAIL・NOT_CHECKED のどれかにする`
+    else if (isBlank(r.evidence)) {
+      message = r.status === 'NOT_CHECKED'
+        ? 'NOT_CHECKED の理由（なぜこの作業領域で確かめられないか）が未記載'
+        : `${r.status} の証拠（テストの file:line・実行したコマンドと結果）が未記載`
+    }
+    if (message) errors.push({ index: -1, title: `(受け入れ条件 ${n})`, disposition: 'criteria', message: `criteria_results の受け入れ条件 ${n}: ${message}` })
+  }
   if (evaluation.task_signal === 'ESCALATE' && isBlank(evaluation.escalation_reason)) {
     errors.push({ index: -1, title: '(task_signal)', disposition: 'ESCALATE', message: 'task_signal=ESCALATE: escalation_reason(エスカレーション理由)が未記載' })
   }
@@ -445,9 +473,15 @@ function classifyEvaluation(evaluation, validationErrors) {
   // (human_decision_required の不足はエスカレーション経路で扱うため分ける)
   const invalidNonHuman = issues.filter((i, idx) => invalidIndexes.has(idx) && i.disposition !== 'human_decision_required')
   const blockingIssues = requiredInPr.concat(humanDecision)
+  // FAIL の条件は実装者が直せる。NOT_CHECKED は作業領域で確かめられなかった条件で、実装者に直せる物が
+  // 無いので、ほかに差し戻す項目が無ければ人へ回す（確かめていない条件を承認に数えない）
+  const results = Array.isArray(evaluation.criteria_results) ? evaluation.criteria_results : []
+  const failedCriteria = results.filter(r => r && r.status === 'FAIL')
+  const notCheckedCriteria = results.filter(r => r && r.status === 'NOT_CHECKED')
   const approvable = blockingIssues.length === 0 && incompleteFollowUps.length === 0 && validationErrors.length === 0
-  const implementerActionable = requiredInPr.length > 0 || incompleteFollowUps.length > 0 || invalidNonHuman.length > 0
-  return { requiredInPr, humanDecision, followUps, incompleteFollowUps, invalidNonHuman, blockingIssues, approvable, implementerActionable }
+    && failedCriteria.length === 0 && notCheckedCriteria.length === 0
+  const implementerActionable = requiredInPr.length > 0 || incompleteFollowUps.length > 0 || invalidNonHuman.length > 0 || failedCriteria.length > 0
+  return { requiredInPr, humanDecision, followUps, incompleteFollowUps, invalidNonHuman, blockingIssues, failedCriteria, notCheckedCriteria, approvable, implementerActionable }
 }
 
 // verdictLog の可読性のため、人間向け報告用の4値 enum を導出する
@@ -470,8 +504,17 @@ function formatIssueBlock(issue) {
 }
 
 // REJECT 時に実装者へ渡す feedback を構造化 issues から組み立てる
-function buildFeedback(classification) {
+// criteria は受け入れ条件の文の配列（criteria_results の index は1始まり）
+function criterionText(criteria, index) {
+  return Array.isArray(criteria) && criteria[index - 1] ? criteria[index - 1] : `(受け入れ条件 ${index})`
+}
+
+function buildFeedback(classification, criteria = []) {
   const sections = []
+  if (classification.failedCriteria && classification.failedCriteria.length > 0) {
+    sections.push('【満たしていない受け入れ条件】\n' +
+      classification.failedCriteria.map(r => `- ${r.index}. ${criterionText(criteria, r.index)}\n  根拠: ${r.evidence}`).join('\n'))
+  }
   if (classification.requiredInPr.length > 0) {
     sections.push('【この成果物の中で対応が必要】\n' + sortBySeverity(classification.requiredInPr).map(formatIssueBlock).join('\n'))
   }
@@ -859,9 +902,12 @@ function formatCrossReviewSection(resolved, missingLenses, rejected) {
 }
 
 // ESCALATE 時の理由を組み立てる(reviewer 明示の理由 > 人間判断 issue の質問と選択肢 > 検証不備)
-function buildEscalationReason(evaluation, classification, validationErrors) {
+function buildEscalationReason(evaluation, classification, validationErrors, criteria = []) {
   if (!isBlank(evaluation.escalation_reason)) return evaluation.escalation_reason
   const parts = []
+  for (const r of classification.notCheckedCriteria || []) {
+    parts.push(`レビューで確かめられなかった受け入れ条件「${criterionText(criteria, r.index)}」: ${r.evidence}`)
+  }
   for (const i of classification.humanDecision) {
     const options = Array.isArray(i.decision_options) && i.decision_options.length > 0
       ? ` / 選択肢: ${i.decision_options.join(' | ')}`
@@ -1232,7 +1278,11 @@ while (round < MAX_ROUNDS_SAFETY) {
         `目標: ${goal}\n` +
         `このタスク: ${task}\n\n` +
         (criteria.length > 0
-          ? `${criteriaBlock}受け入れ条件ごとに、対応するテストが差分にあり、その条件を確かめる内容になっているかも見てください。\n\n`
+          ? `${criteriaBlock}受け入れ条件ごとに、対応するテストが差分にあり、その条件を確かめる内容になっているかも見てください。` +
+            `結果は criteria_results に条件1件につき1つ、index（上の番号）・status・evidence で返してください。` +
+            `status は、差分とテストで満たすと確かめた条件だけ PASS、満たしていなければ FAIL、この作業領域では確かめられない条件（実機・本番のデータ・外部サービスが要るなど）は NOT_CHECKED にします。` +
+            `evidence には、PASS・FAIL ならテストの file:line か実行したコマンドと結果を、NOT_CHECKED なら確かめられない理由を書いてください。` +
+            `迷ったら PASS にしないでください。NOT_CHECKED の条件は承認されず人へ回ります。\n\n`
           : '') +
         (interpretationNote
           ? `実装者は受け入れ条件の解釈が分かれると報告しています。採った解釈の当否を human_decision_required として扱ってください。報告の該当段落:\n${interpretationNote}\n\n`
@@ -1278,7 +1328,7 @@ while (round < MAX_ROUNDS_SAFETY) {
           schema: EVAL_SCHEMA,
         })
         if (!evaluation || !Array.isArray(evaluation.issues)) break
-        validationErrors = validateEvaluation(evaluation)
+        validationErrors = validateEvaluation(evaluation, criteria.length)
         if (validationErrors.length === 0) break
       }
 
@@ -1309,10 +1359,13 @@ while (round < MAX_ROUNDS_SAFETY) {
           incomplete_follow_ups: classification.incompleteFollowUps.length,
           no_action_required: evaluation.issues.filter(x => x.disposition === 'no_action_required').length,
           validation_errors: validationErrors.length,
+          failed_criteria: classification.failedCriteria.length,
+          not_checked_criteria: classification.notCheckedCriteria.length,
         },
         issues: evaluation.issues,
+        criteria_results: Array.isArray(evaluation.criteria_results) ? evaluation.criteria_results : null,
         validation_errors: validationErrors.length > 0 ? validationErrors.map(e => e.message) : null,
-        escalation_reason: verdict === 'ESCALATE' ? buildEscalationReason(evaluation, classification, validationErrors) : null,
+        escalation_reason: verdict === 'ESCALATE' ? buildEscalationReason(evaluation, classification, validationErrors, criteria) : null,
         back_reason: evaluation.back_reason || null,
       })
 
@@ -1321,14 +1374,14 @@ while (round < MAX_ROUNDS_SAFETY) {
         return { task, workspace: workspaceInfo, status: 'approved', result, iterations: reviewIterations + 1, acceptance_criteria: criteria }
       }
       if (verdict === 'ESCALATE') {
-        return { task, workspace: workspaceInfo, status: 'escalated', result, evaluation, iterations: reviewIterations + 1, reason: buildEscalationReason(evaluation, classification, validationErrors) }
+        return { task, workspace: workspaceInfo, status: 'escalated', result, evaluation, iterations: reviewIterations + 1, reason: buildEscalationReason(evaluation, classification, validationErrors, criteria) }
       }
       if (verdict === 'BACK') {
         return { task, workspace: workspaceInfo, status: 'back-to-orchestrate', result, evaluation, iterations: reviewIterations + 1, back_reason: evaluation.back_reason || '(理由未記載)' }
       }
       lastClassification = classification
       lastIssues = evaluation.issues
-      feedback = buildFeedback(classification)
+      feedback = buildFeedback(classification, criteria)
       reviewIterations++
     }
     const unresolvedTitles = lastClassification
@@ -1336,6 +1389,7 @@ while (round < MAX_ROUNDS_SAFETY) {
           lastClassification.blockingIssues
             .concat(lastClassification.incompleteFollowUps, lastClassification.invalidNonHuman)
             .map(x => x.title || '(無題)')
+            .concat(lastClassification.failedCriteria.map(r => `受け入れ条件「${criterionText(criteria, r.index)}」`))
         )]
       : []
     // 直前に何で落ちたかを最優先で報告する。検証で落ちて終わったタスクを

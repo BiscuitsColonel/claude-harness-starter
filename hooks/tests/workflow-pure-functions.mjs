@@ -55,8 +55,8 @@ for (const name of constNames) {
 
 const dir = mkdtempSync(join(tmpdir(), 'wf-pure-'))
 const modPath = join(dir, 'pure.mjs')
-writeFileSync(modPath, `${constDefs.join('\n')}\n\n${defs.join('\n\n')}\n\nexport { hasCodeChange, isWorkspaceReady, deriveVerifyResult, isIntegrationDone, isIntegrationVerified, deriveRoundOutcome, validateIssue, classifyEvaluation, deriveVerdict, findOutOfScopeFiles, applyScopeGate, groupCrossReviewFindings, isRejectionEligible, applyRefutation, requiresCrossReviewAction }\n`)
-const { hasCodeChange, isWorkspaceReady, deriveVerifyResult, isIntegrationDone, isIntegrationVerified, deriveRoundOutcome, validateIssue, classifyEvaluation, deriveVerdict, findOutOfScopeFiles, applyScopeGate, groupCrossReviewFindings, isRejectionEligible, applyRefutation, requiresCrossReviewAction } = await import(`file://${modPath}`)
+writeFileSync(modPath, `${constDefs.join('\n')}\n\n${defs.join('\n\n')}\n\nexport { hasCodeChange, isWorkspaceReady, deriveVerifyResult, isIntegrationDone, isIntegrationVerified, deriveRoundOutcome, validateIssue, validateEvaluation, classifyEvaluation, deriveVerdict, findOutOfScopeFiles, applyScopeGate, groupCrossReviewFindings, isRejectionEligible, applyRefutation, requiresCrossReviewAction }\n`)
+const { hasCodeChange, isWorkspaceReady, deriveVerifyResult, isIntegrationDone, isIntegrationVerified, deriveRoundOutcome, validateIssue, validateEvaluation, classifyEvaluation, deriveVerdict, findOutOfScopeFiles, applyScopeGate, groupCrossReviewFindings, isRejectionEligible, applyRefutation, requiresCrossReviewAction } = await import(`file://${modPath}`)
 rmSync(dir, { recursive: true, force: true })
 
 const WORKSPACE_CASES = [
@@ -125,8 +125,32 @@ const ISSUE_CASES = [
     { disposition: 'human_decision_required', decision_question: 'どちら？', decision_options: ['A', 'B'] }, 0],
 ]
 
+// 受け入れ条件ごとの判定（criteria_results）の不足件数。第2引数は受け入れ条件の件数。
+// 評価役が条件を確かめずに「指摘なし」と返しても承認されないよう、条件ごとに PASS・FAIL・NOT_CHECKED と
+// 証拠（NOT_CHECKED なら確かめられなかった理由）を必須にする
+const evalWith = results => ({ task_signal: 'CONTINUE', issues: [], ...(results === undefined ? {} : { criteria_results: results }) })
+const CRITERIA_VALIDATE_CASES = [
+  ['条件2件がどれも証拠つきなら0件',
+    [evalWith([{ index: 1, status: 'PASS', evidence: 'test/refund.test.ts:12' }, { index: 2, status: 'FAIL', evidence: 'テストが無い' }]), 2], 0],
+  ['条件が無ければ criteria_results が無くても0件（後方互換）', [evalWith(undefined), 0], 0],
+  ['条件2件で criteria_results が無ければ2件', [evalWith(undefined), 2], 2],
+  ['条件2件で1件だけ返せば1件', [evalWith([{ index: 1, status: 'PASS', evidence: 'x' }]), 2], 1],
+  ['証拠の無い PASS は1件', [evalWith([{ index: 1, status: 'PASS', evidence: '' }]), 1], 1],
+  ['理由の無い NOT_CHECKED は1件', [evalWith([{ index: 1, status: 'NOT_CHECKED', evidence: '  ' }]), 1], 1],
+  ['決めた3値以外の status は1件', [evalWith([{ index: 1, status: 'OK', evidence: 'x' }]), 1], 1],
+  ['番号が範囲外の判定は条件を埋めない', [evalWith([{ index: 3, status: 'PASS', evidence: 'x' }]), 1], 1],
+]
+
 // 承認可否の最終判定。classifyEvaluation と deriveVerdict を通した結果を見る
 const VERDICT_CASES = [
+  ['受け入れ条件がどれも PASS なら承認',
+    { evaluation: evalWith([{ index: 1, status: 'PASS', evidence: 'a' }, { index: 2, status: 'PASS', evidence: 'b' }]), errors: [] }, 'APPROVE'],
+  ['FAIL の条件が残れば、指摘が無くても差し戻す',
+    { evaluation: evalWith([{ index: 1, status: 'PASS', evidence: 'a' }, { index: 2, status: 'FAIL', evidence: 'b' }]), errors: [] }, 'REJECT'],
+  ['確かめられなかった条件だけが残れば、承認せず人へ回す',
+    { evaluation: evalWith([{ index: 1, status: 'NOT_CHECKED', evidence: '実機が要る' }]), errors: [] }, 'ESCALATE'],
+  ['FAIL と NOT_CHECKED が両方あれば、先に実装者へ差し戻す',
+    { evaluation: evalWith([{ index: 1, status: 'FAIL', evidence: 'a' }, { index: 2, status: 'NOT_CHECKED', evidence: 'b' }]), errors: [] }, 'REJECT'],
   ['指摘なし・不備なしなら承認', { evaluation: { task_signal: 'CONTINUE', issues: [] }, errors: [] }, 'APPROVE'],
   ['対応必須の指摘が残れば差し戻し',
     { evaluation: { task_signal: 'CONTINUE', issues: [{ disposition: 'required_in_pr', title: 'x', next_action: 'a', completion_check: 'b' }] }, errors: [] }, 'REJECT'],
@@ -350,6 +374,7 @@ run('deriveVerifyResult(変更0件):', VERIFY_EMPTY_CHANGE_CASES, deriveVerifyRe
 run('isIntegrationDone:', INTEGRATION_CASES, isIntegrationDone)
 run('deriveRoundOutcome:', ROUND_CASES, deriveRoundOutcome)
 run('validateIssue:', ISSUE_CASES, issue => validateIssue(issue).length)
+run('validateEvaluation(受け入れ条件):', CRITERIA_VALIDATE_CASES, ([e, n]) => validateEvaluation(e, n).length)
 run('deriveVerdict:', VERDICT_CASES, c => deriveVerdict(c.evaluation, classifyEvaluation(c.evaluation, c.errors)))
 run('isIntegrationVerified:', INTEGRATION_VERIFIED_CASES, c => {
   if (c && c._done) {

@@ -824,5 +824,58 @@ const finding = (over = {}) => ({
   check('変更範囲なし: どこを変えても従来どおり承認まで進む', result.completed.length === 1, `completed=${result.completed.length}`)
 }
 
+// 33. 受け入れ条件ごとの判定: 評価役は条件ごとに PASS・FAIL・NOT_CHECKED と証拠を返す
+{
+  const withAc = { description: '返金APIを追加', acceptance_criteria: ['返金額が売上額を超えたら400を返す', '他テナントの売上は返金できない'] }
+  const base = {
+    Orchestrate: n => (n === 1 ? { tasks: [withAc], done: true } : { tasks: [], done: true }),
+    Setup: OK_WORKSPACE,
+    Implement: '実装しました',
+    Verify: PASS_VERIFY,
+    Integrate: OK_INTEGRATION,
+  }
+  const allPass = { ...APPROVE_EVAL, criteria_results: [
+    { index: 1, status: 'PASS', evidence: 'test/refund.test.ts:12 で 400 を確かめている' },
+    { index: 2, status: 'PASS', evidence: 'test/refund.test.ts:30 で他テナントを拒否している' },
+  ] }
+  {
+    const { result, calls } = await runScenario({ ...base, Evaluate: allPass })
+    check('条件ごとの判定: Evaluate に条件ごとの PASS・FAIL・NOT_CHECKED と証拠を求める',
+      /criteria_results/.test(promptOf(calls, 'Evaluate')) && /NOT_CHECKED/.test(promptOf(calls, 'Evaluate')),
+      `prompt=${promptOf(calls, 'Evaluate').slice(0, 300)}`)
+    check('条件ごとの判定: 全条件が証拠つきの PASS なら承認する', result.completed.length === 1, `completed=${result.completed.length}`)
+  }
+  {
+    // 指摘なしだけを返し、条件を確かめたかを返さない評価は承認の根拠にしない
+    const { result, calls } = await runScenario({ ...base, Evaluate: APPROVE_EVAL })
+    check('条件ごとの判定: 判定を返さない評価には不足を伝えて出し直させる',
+      countPhase(calls, 'Evaluate') === 2 && /criteria_results/.test(promptOf(calls, 'Evaluate', 2)),
+      `Evaluate=${countPhase(calls, 'Evaluate')}`)
+    check('条件ごとの判定: 出し直しても判定が無ければ承認しない', result.completed.length === 0, `completed=${result.completed.length}`)
+  }
+  {
+    const notChecked = { ...APPROVE_EVAL, criteria_results: [
+      allPass.criteria_results[0],
+      { index: 2, status: 'NOT_CHECKED', evidence: '他テナントのデータを作る手段が作業領域に無い' },
+    ] }
+    const { result } = await runScenario({ ...base, Evaluate: notChecked })
+    check('条件ごとの判定: 確かめられなかった条件があれば承認せず人へ回す',
+      result.completed.length === 0 && result.escalated.length === 1, `completed=${result.completed.length} escalated=${result.escalated.length}`)
+    check('条件ごとの判定: 人へ回す理由に、確かめられなかった条件と理由を書く',
+      /他テナントの売上は返金できない/.test(result.escalated[0]?.reason || '') && /他テナントのデータを作る手段が作業領域に無い/.test(result.escalated[0]?.reason || ''),
+      `reason=${result.escalated[0]?.reason}`)
+  }
+  {
+    const failed = { ...APPROVE_EVAL, criteria_results: [
+      allPass.criteria_results[0],
+      { index: 2, status: 'FAIL', evidence: '他テナントの売上を返金できてしまう（src/refund.ts:40 で tenant を見ていない）' },
+    ] }
+    const { calls } = await runScenario({ ...base, Evaluate: n => (n === 1 ? failed : allPass) })
+    check('条件ごとの判定: FAIL の条件は、条件と証拠を添えて実装者へ差し戻す',
+      countPhase(calls, 'Implement') === 2 && /他テナントの売上は返金できない/.test(promptOf(calls, 'Implement', 2)) && /src\/refund\.ts:40/.test(promptOf(calls, 'Implement', 2)),
+      `prompt=${promptOf(calls, 'Implement', 2).slice(0, 400)}`)
+  }
+}
+
 console.log(`\n==== ${pass} passed, ${fail} failed ====`)
 process.exit(fail > 0 ? 1 : 0)
