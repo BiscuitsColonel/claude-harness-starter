@@ -403,6 +403,33 @@ for (const [label, response] of [['null を返す', null], ['done を返さず�
   check('Evaluate: 差分の起点が渡る（HEAD からの差分ではない）',
     ep.includes('abc1234def5678') && !ep.includes('HEAD からの差分だけ'), `prompt=${ep.slice(0, 200)}`)
 }
+// 32. レビューに実装者の報告文を渡さない。実装者の見方に引きずられ、差分を読まずに
+//     報告の主張を追認するのを防ぐ。人の判断に回す「受け入れ条件の解釈が分かれる」の段落だけは渡す
+{
+  const { calls } = await runScenario({
+    Orchestrate: n => (n === 1 ? { tasks: [{ description: 'A' }], done: true } : { tasks: [], done: true }),
+    Setup: OK_WORKSPACE,
+    Implement: '実装しました。境界値もすべて確認済みで問題ありません',
+    Verify: PASS_VERIFY,
+    Evaluate: APPROVE_EVAL,
+    Integrate: OK_INTEGRATION,
+  })
+  const ep = promptOf(calls, 'Evaluate')
+  check('Evaluate: 実装者の報告文を渡さない', !ep.includes('境界値もすべて確認済み'), `prompt=${ep.slice(-200)}`)
+}
+{
+  const { calls } = await runScenario({
+    Orchestrate: n => (n === 1 ? { tasks: [{ description: 'A' }], done: true } : { tasks: [], done: true }),
+    Setup: OK_WORKSPACE,
+    Implement: '受け入れ条件の解釈が分かれる: 「月末」を暦の月末と営業日の月末のどちらにも取れる。暦の月末で実装した\n\n実装しました。問題ありません',
+    Verify: PASS_VERIFY,
+    Evaluate: APPROVE_EVAL,
+    Integrate: OK_INTEGRATION,
+  })
+  const ep = promptOf(calls, 'Evaluate')
+  check('Evaluate: 解釈が分かれるという段落は渡す', ep.includes('暦の月末で実装した'), `prompt=${ep.slice(-300)}`)
+  check('Evaluate: 解釈の段落のあとの報告文は渡さない', !ep.includes('問題ありません'), `prompt=${ep.slice(-300)}`)
+}
 {
   const { calls } = await runScenario({
     Orchestrate: n => (n === 1 ? { tasks: [{ description: 'A' }], done: true } : { tasks: [], done: true }),

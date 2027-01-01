@@ -372,6 +372,18 @@ function isBlank(v) {
   return typeof v !== 'string' || v.trim() === ''
 }
 
+// 実装者の報告から「受け入れ条件の解釈が分かれる」の段落（次の空行まで）だけを取り出す。
+// レビューには報告文を渡さない（実装者の見方に引きずられ、差分を読まずに主張を追認するため）が、
+// 解釈の分かれは人の判断に回すので、その段落だけは渡す
+function extractInterpretationNote(report) {
+  if (typeof report !== 'string') return ''
+  const start = report.indexOf('受け入れ条件の解釈が分かれる')
+  if (start < 0) return ''
+  const rest = report.slice(start)
+  const end = rest.search(/\n[ \t]*\n/)
+  return (end < 0 ? rest : rest.slice(0, end)).trim()
+}
+
 function severityRank(s) {
   return SEVERITY_ORDER[s] === undefined ? 9 : SEVERITY_ORDER[s]
 }
@@ -1213,21 +1225,24 @@ while (round < MAX_ROUNDS_SAFETY) {
       lastVerifyReason = null
 
       phase('Evaluate')
+      const interpretationNote = extractInterpretationNote(result)
       const evalPromptBase =
         `レビュー対象の作業ディレクトリ: ${wt}（ブランチ ${workspaceInfo.branch}）\n` +
         `他のタスクの作業領域は見ないこと。\n\n` +
         `目標: ${goal}\n` +
         `このタスク: ${task}\n\n` +
         (criteria.length > 0
-          ? `${criteriaBlock}受け入れ条件ごとに、対応するテストが差分にあり、その条件を確かめる内容になっているかも見てください。` +
-            `実装者が報告で「受け入れ条件の解釈が分かれる」と書いている場合は、採った解釈の当否を human_decision_required として扱ってください。\n\n`
+          ? `${criteriaBlock}受け入れ条件ごとに、対応するテストが差分にあり、その条件を確かめる内容になっているかも見てください。\n\n`
+          : '') +
+        (interpretationNote
+          ? `実装者は受け入れ条件の解釈が分かれると報告しています。採った解釈の当否を human_decision_required として扱ってください。報告の該当段落:\n${interpretationNote}\n\n`
           : '') +
         `レビュー範囲は、このブランチが起点から加えた変更です。` +
         (workspaceInfo.base_commit
           ? `起点は ${workspaceInfo.base_commit} なので git diff ${workspaceInfo.base_commit}..HEAD で差分を取ってください。`
           : `起点が報告されていないため、git log --oneline でこのブランチのコミットを特定し、その範囲の差分を取ってください。`) +
         `実装はコミット済みなので git diff HEAD（未コミット分のみ）は空になります。` +
-        `実装者の報告文だけを根拠に判断せず、必ず差分を読んでください。\n\n` +
+        `実装者の報告文は渡していません。差分と下の検証結果から判断してください。\n\n` +
         `直前の検証結果（この内容も踏まえて指摘してください）:\n` +
         `- 判定: ${verifyResult === 'not_applicable' ? '検証対象外（実行可能なコードを含まない変更）' : '通過'}\n` +
         `- 実行コマンド: ${isBlank(verification.command) ? '(なし)' : verification.command}\n` +
@@ -1249,8 +1264,7 @@ while (round < MAX_ROUNDS_SAFETY) {
         `task_signal は指摘の有無とは独立したタスクレベルの信号です:\n` +
         `- BACK = タスク分解自体の見直しが必要(back_reason 必須)\n` +
         `- ESCALATE = 適用した skill のエスカレーション基準に該当(escalation_reason 必須)\n` +
-        `- CONTINUE = 上記以外。承認可否は issues の disposition から機械判定されるため、承認/差し戻しを自分で宣言する必要はありません\n\n` +
-        `成果:\n${result}`
+        `- CONTINUE = 上記以外。承認可否は issues の disposition から機械判定されるため、承認/差し戻しを自分で宣言する必要はありません`
 
       let evaluation = null
       let validationErrors = []
